@@ -100,7 +100,7 @@ export function userMessage(error: unknown): string {
   const normalized = normalizeApiError(error);
   switch (normalized.status) {
     case 0:
-      return "Teldrive could not reach the server. Check your connection and try again.";
+      return "DarkeDrive could not reach the server. Check your connection and try again.";
     case 400:
       return normalized.message || "The request was not valid.";
     case 401:
@@ -122,10 +122,10 @@ export function userMessage(error: unknown): string {
     case 422:
       return normalized.message || "Some values need to be corrected.";
     case 429:
-      return "Teldrive is receiving too many requests. Try again shortly.";
+      return "DarkeDrive is receiving too many requests. Try again shortly.";
     default:
       return normalized.status >= 500
-        ? "Teldrive encountered a server error. Your data was not changed."
+        ? "DarkeDrive encountered a server error. Your data was not changed."
         : normalized.message;
   }
 }
