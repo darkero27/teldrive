@@ -1,8 +1,9 @@
 import { Button, cn, Modal, Spinner } from "@heroui/react";
 import { buttonVariants } from "@heroui/styles";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import type { FileEntry } from "@/api/types";
-import { fileContentUrl } from "@/features/files/download";
+import { copyText, fileContentUrl } from "@/features/files/download";
 import { previewMedia, supportsCodePreview } from "@/features/files/preview-support";
 import { readerKind } from "@/features/files/reader-support";
 import { useFormatBytes } from "@/lib/format";
@@ -17,6 +18,7 @@ type ViewerKind = "image" | "video" | "audio" | "pdf" | "ebook" | "text";
 
 import DownloadIcon from "~icons/gravity-ui/arrow-down-to-line";
 import RotateIcon from "~icons/gravity-ui/arrow-rotate-left";
+import LinkIcon from "~icons/gravity-ui/link";
 import ZoomOutIcon from "~icons/gravity-ui/magnifier-minus";
 import ZoomInIcon from "~icons/gravity-ui/magnifier-plus";
 import CloseIcon from "~icons/gravity-ui/xmark";
@@ -227,6 +229,22 @@ function FilePreviewContent({
               </p>
             </div>
             <PreviewExpandButton />
+            <Button
+              size="sm"
+              variant={isReader ? "ghost" : "secondary"}
+              aria-label="Share"
+              onPress={async () => {
+                try {
+                  await copyText(window.location.href);
+                  toast.success(t("share.linkCopied"));
+                } catch {
+                  toast.error(t("share.linkCopyFailed"));
+                }
+              }}
+            >
+              <LinkIcon className="size-4" />
+              <span className="hidden sm:inline">Share</span>
+            </Button>
             {/* A real link, not a button: right-click offers "Copy link address" and middle-click works. */}
             <a
               href={downloadUrl}

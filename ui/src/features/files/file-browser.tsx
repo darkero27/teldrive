@@ -22,7 +22,7 @@ import GridIcon from "~icons/gravity-ui/layout-cells";
 import LockIcon from "~icons/gravity-ui/lock";
 import ListIcon from "~icons/gravity-ui/list-ul";
 import { FileTypeIcon } from "./file-type-icon";
-import { GridImage, supportsGridImage } from "./grid-image";
+import { GridImage, GridVideo, supportsGridImage, supportsGridVideo } from "./grid-image";
 
 export type FileBrowserView = "list" | "grid";
 
@@ -471,6 +471,8 @@ function GridFile({
             file={file}
             width={thumbnailWidth}
           />
+        ) : imagePreviews && supportsGridVideo(file) ? (
+          <GridVideo key={`${file.id}:${file.generation}:video`} file={file} />
         ) : (
           <FileTypeIcon file={file} className="size-12" />
         )}
