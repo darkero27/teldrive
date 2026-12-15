@@ -70,6 +70,16 @@ function PublicSharePage() {
     setPathIds({ "/": next.file.id });
     setNeedsPassword(false);
     setPath("/");
+    if (next.file.kind === "file" && isPreviewable(next.file)) {
+      if (next.passwordProtected) {
+        await apiFetch(`/v1/public/shares/${encodeURIComponent(token)}/download-session`, {
+          method: "POST",
+          headers: shareHeaders(activePassword),
+          signal,
+        });
+      }
+      if (!signal.aborted) setPreviewFile(next.file);
+    }
   };
 
   useEffect(() => {
