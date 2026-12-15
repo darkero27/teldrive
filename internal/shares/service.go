@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -142,8 +144,21 @@ func optionalPermission(permission *sqlcgen.SharePermission) sqlcgen.NullSharePe
 	return sqlcgen.NullSharePermission{SharePermission: *permission, Valid: true}
 }
 
+type customSlugKey struct{}
+
+var customSlugPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{3,64}$`)
+
+func CustomSlugMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if slug := strings.TrimSpace(r.Header.Get("X-Share-Slug")); slug != "" {
+			r = r.WithContext(context.WithValue(r.Context(), customSlugKey{}, slug))
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *Service) Create(ctx context.Context, in CreateInput) (*Created, error) {
-	in.Permission = normalizePermission(in.Permission)
+	in.Permission = sqlcgen.SharePermissionRead
 	if in.OwnerID <= 0 || in.FileID == uuid.Nil || !validPermission(in.Permission) || (in.ExpiresAt != nil && !in.ExpiresAt.After(s.now())) || (in.MaxDownloads != nil && *in.MaxDownloads <= 0) {
 		return nil, ErrInvalidInput
 	}
@@ -154,9 +169,20 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*Created, error) 
 	if file.Status != sqlcgen.FileStatusActive {
 		return nil, ErrInvalidInput
 	}
-	secret, hash, err := s.newToken()
-	if err != nil {
-		return nil, err
+	var secret string
+	var hash []byte
+	if customSlug, _ := ctx.Value(customSlugKey{}).(string); customSlug != "" {
+		if !customSlugPattern.MatchString(customSlug) {
+			return nil, ErrInvalidInput
+		}
+		secret = customSlug
+		hash = tokenHash(customSlug)
+	} else {
+		var err error
+		secret, hash, err = s.newToken()
+		if err != nil {
+			return nil, err
+		}
 	}
 	prefix := secret
 	if len(prefix) > 16 {

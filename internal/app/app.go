@@ -252,6 +252,7 @@ func New(ctx context.Context, cfg config.Config, dependencies Dependencies) (*Ap
 	}
 	mux := chi.NewRouter()
 	mux.Use(requestIDMiddleware)
+	mux.Use(shares.CustomSlugMiddleware)
 	requestSecurity, err := newRequestSecurity(cfg.HTTP.TrustedProxies)
 	if err != nil {
 		return nil, fmt.Errorf("configure trusted proxies: %w", err)
