@@ -148,7 +148,7 @@ class PhotoBackupWorker(
 
         val body = JSONObject()
             .put("name", folderName)
-            .put("conflictPolicy", "ignore")
+            .put("conflictPolicy", "fail")
             .toString()
             .toRequestBody("application/json".toMediaType())
 
