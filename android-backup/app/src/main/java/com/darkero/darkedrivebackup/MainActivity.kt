@@ -31,16 +31,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -215,13 +213,13 @@ fun MainApp(
                 NavigationBarItem(
                     selected = tab == 0,
                     onClick = { tab = 0 },
-                    icon = { Icon(Icons.Default.CloudUpload, contentDescription = null) },
+                    icon = { Icon(Icons.Default.Home, contentDescription = null) },
                     label = { Text("Backup") },
                 )
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
-                    icon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                    icon = { Icon(Icons.Default.List, contentDescription = null) },
                     label = { Text("Files") },
                 )
                 NavigationBarItem(
@@ -463,7 +461,7 @@ fun FilesTab(prefs: Prefs, modifier: Modifier = Modifier) {
                         },
                         leadingContent = {
                             Icon(
-                                if (item.kind == "folder") Icons.Default.Folder else Icons.Default.InsertDriveFile,
+                                if (item.kind == "folder") Icons.Default.List else Icons.Default.Share,
                                 contentDescription = null,
                             )
                         },
