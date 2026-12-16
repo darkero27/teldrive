@@ -3,37 +3,50 @@ package com.darkero.darkedrivebackup
 import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.util.Size
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
@@ -65,7 +78,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
@@ -92,6 +110,15 @@ data class RemoteFile(
     val kind: String,
     val size: Long,
 )
+
+data class LocalPhoto(
+    val id: Long,
+    val name: String,
+    val bucket: String,
+    val dateModifiedSec: Long,
+) {
+    val key: String get() = "${id}_$dateModifiedSec"
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -132,7 +159,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainApp(
     prefs: Prefs,
@@ -147,7 +174,6 @@ fun MainApp(
     var wifiOnly by remember { mutableStateOf(prefs.wifiOnly) }
     var selectedBuckets by remember { mutableStateOf(prefs.selectedBuckets) }
     var statusText by remember { mutableStateOf(prefs.lastStatus) }
-    var buckets by remember { mutableStateOf<List<String>>(emptyList()) }
 
     val requiredPermissions = remember {
         buildList {
@@ -174,12 +200,6 @@ fun MainApp(
         hasPermissions = result.values.all { it }
     }
 
-    LaunchedEffect(hasPermissions) {
-        if (hasPermissions) {
-            buckets = withContext(Dispatchers.IO) { loadPhotoBuckets(context) }
-        }
-    }
-
     fun scheduleAuto(enable: Boolean) {
         prefs.serverUrl = serverUrl
         prefs.targetFolder = targetFolder
@@ -196,7 +216,7 @@ fun MainApp(
                 .setConstraints(constraints)
                 .build()
             wm.enqueueUniquePeriodicWork("darkedrive_auto_backup", ExistingPeriodicWorkPolicy.UPDATE, work)
-            statusText = "Auto-backup aktif (cek foto baru tiap 15 menit)."
+            statusText = "Auto-backup aktif (tiap 15 menit)."
         } else {
             wm.cancelUniqueWork("darkedrive_auto_backup")
             statusText = "Auto-backup dimatikan."
@@ -207,7 +227,15 @@ fun MainApp(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("DarkeDrive") },
+                title = {
+                    Text(
+                        when (tab) {
+                            0 -> "DarkeDrive Photos"
+                            1 -> "DarkeDrive Files"
+                            else -> "Pengaturan"
+                        },
+                    )
+                },
             )
         },
         bottomBar = {
@@ -216,13 +244,13 @@ fun MainApp(
                     selected = tab == 0,
                     onClick = { tab = 0 },
                     icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                    label = { Text("Backup") },
+                    label = { Text("Photos") },
                 )
                 NavigationBarItem(
                     selected = tab == 1,
                     onClick = { tab = 1 },
                     icon = { Icon(Icons.Default.List, contentDescription = null) },
-                    label = { Text("Files") },
+                    label = { Text("Drive") },
                 )
                 NavigationBarItem(
                     selected = tab == 2,
@@ -234,59 +262,57 @@ fun MainApp(
         },
     ) { padding ->
         when (tab) {
-            0 -> {
+            0 -> PhotosTab(
+                prefs = prefs,
+                username = username,
+                hasPermissions = hasPermissions,
+                selectedBuckets = selectedBuckets,
+                statusText = statusText,
+                onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
+                onToggleBucket = { bucket ->
+                    selectedBuckets = if (bucket in selectedBuckets) selectedBuckets - bucket else selectedBuckets + bucket
+                    prefs.selectedBuckets = selectedBuckets
+                },
+                onBackupNow = {
+                    prefs.targetFolder = targetFolder
+                    prefs.selectedBuckets = selectedBuckets
+                    val work = OneTimeWorkRequestBuilder<PhotoBackupWorker>().build()
+                    WorkManager.getInstance(context).enqueueUniqueWork(
+                        "darkedrive_manual_backup",
+                        ExistingWorkPolicy.KEEP,
+                        work,
+                    )
+                    statusText = "Backup berjalan di background (cek notifikasi)..."
+                    prefs.lastStatus = statusText
+                },
+                modifier = Modifier.padding(padding),
+            )
+
+            1 -> DriveTab(prefs = prefs, modifier = Modifier.padding(padding))
+
+            2 -> {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(padding)
-                        .padding(16.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Akun: @$username", style = MaterialTheme.typography.titleMedium)
-                            Text("Foto ter-backup: ${prefs.uploadedCount()}")
-                            Text(statusText, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-
-                    if (!hasPermissions) {
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Izinkan akses foto (pilih Izinkan Semua) agar auto-backup berjalan.")
-                                Button(onClick = { permissionLauncher.launch(requiredPermissions) }) {
-                                    Text("Izinkan Akses Foto")
-                                }
-                            }
-                        }
-                    }
-
+                    Text("Akun terhubung: @$username", style = MaterialTheme.typography.titleMedium)
                     OutlinedTextField(
-                        value = targetFolder,
-                        onValueChange = { targetFolder = it; prefs.targetFolder = it },
-                        label = { Text("Folder Tujuan di DarkeDrive") },
+                        value = serverUrl,
+                        onValueChange = { serverUrl = it },
+                        label = { Text("Server URL") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
-
-                    if (buckets.isNotEmpty()) {
-                        Text("Folder Foto HP (kosong = semua foto):", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            buckets.forEach { bucket ->
-                                val selected = bucket in selectedBuckets
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = {
-                                        selectedBuckets = if (selected) selectedBuckets - bucket else selectedBuckets + bucket
-                                        prefs.selectedBuckets = selectedBuckets
-                                    },
-                                    label = { Text(bucket) },
-                                )
-                            }
-                        }
-                    }
-
+                    OutlinedTextField(
+                        value = targetFolder,
+                        onValueChange = { targetFolder = it; prefs.targetFolder = it },
+                        label = { Text("Folder Tujuan Backup") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -301,13 +327,12 @@ fun MainApp(
                             },
                         )
                     }
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("Auto-Backup Otomatis")
+                        Text("Auto-Backup Otomatis (15 mnt)")
                         Switch(
                             checked = autoBackup,
                             onCheckedChange = {
@@ -316,49 +341,10 @@ fun MainApp(
                             },
                         )
                     }
-
-                    Button(
-                        onClick = {
-                            prefs.targetFolder = targetFolder
-                            prefs.selectedBuckets = selectedBuckets
-                            val work = OneTimeWorkRequestBuilder<PhotoBackupWorker>().build()
-                            WorkManager.getInstance(context).enqueueUniqueWork(
-                                "darkedrive_manual_backup",
-                                ExistingWorkPolicy.KEEP,
-                                work,
-                            )
-                            statusText = "Backup berjalan di background (cek notifikasi)..."
-                            prefs.lastStatus = statusText
-                        },
-                        enabled = hasPermissions,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Backup Sekarang")
-                    }
-                }
-            }
-
-            1 -> FilesTab(prefs = prefs, modifier = Modifier.padding(padding))
-
-            2 -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    OutlinedTextField(
-                        value = serverUrl,
-                        onValueChange = { serverUrl = it },
-                        label = { Text("Server URL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                     Button(
                         onClick = {
                             prefs.serverUrl = serverUrl
-                            Toast.makeText(context, "Server URL disimpan", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Pengaturan disimpan", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -370,9 +356,9 @@ fun MainApp(
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Buka DarkeDrive di Browser")
+                        Text("Buka DarkeDrive Web")
                     }
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(8.dp))
                     OutlinedButton(
                         onClick = onLogout,
                         modifier = Modifier.fillMaxWidth(),
@@ -386,11 +372,157 @@ fun MainApp(
 }
 
 @Composable
-fun FilesTab(prefs: Prefs, modifier: Modifier = Modifier) {
+fun PhotosTab(
+    prefs: Prefs,
+    username: String,
+    hasPermissions: Boolean,
+    selectedBuckets: Set<String>,
+    statusText: String,
+    onRequestPermissions: () -> Unit,
+    onToggleBucket: (String) -> Unit,
+    onBackupNow: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var photos by remember { mutableStateOf<List<LocalPhoto>>(emptyList()) }
+    var buckets by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    LaunchedEffect(hasPermissions) {
+        if (hasPermissions) {
+            val loaded = withContext(Dispatchers.IO) { loadLocalPhotos(context) }
+            photos = loaded
+            buckets = loaded.map { it.bucket }.filter { it.isNotBlank() }.distinct().sorted()
+        }
+    }
+
+    val filteredPhotos = remember(photos, selectedBuckets) {
+        if (selectedBuckets.isEmpty()) photos else photos.filter { it.bucket in selectedBuckets }
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("@$username · ${prefs.uploadedCount()} ter-backup", style = MaterialTheme.typography.titleSmall)
+                    Text(statusText, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (hasPermissions) {
+                    Button(onClick = onBackupNow) {
+                        Text("Backup")
+                    }
+                } else {
+                    Button(onClick = onRequestPermissions) {
+                        Text("Izinkan")
+                    }
+                }
+            }
+        }
+
+        if (buckets.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(buckets) { bucket ->
+                    FilterChip(
+                        selected = bucket in selectedBuckets,
+                        onClick = { onToggleBucket(bucket) },
+                        label = { Text(bucket) },
+                    )
+                }
+            }
+        }
+
+        if (!hasPermissions) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Tekan 'Izinkan' di atas untuk melihat & backup foto.")
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                contentPadding = PaddingValues(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(filteredPhotos, key = { it.id }) { photo ->
+                    PhotoGridCell(photo = photo, backedUp = prefs.isUploaded(photo.key))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PhotoGridCell(photo: LocalPhoto, backedUp: Boolean) {
+    val context = LocalContext.current
+    var thumb by remember(photo.id) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(photo.id) {
+        thumb = withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, photo.id)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    context.contentResolver.loadThumbnail(uri, Size(280, 280), null)
+                } else {
+                    @Suppress("DEPRECATION")
+                    MediaStore.Images.Thumbnails.getThumbnail(
+                        context.contentResolver,
+                        photo.id,
+                        MediaStore.Images.Thumbnails.MINI_KIND,
+                        null,
+                    )
+                }
+            }.getOrNull()
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color(0xFF1F1F1F)),
+    ) {
+        thumb?.let { bmp ->
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = photo.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (backedUp) {
+            Icon(
+                imageVector = Icons.Default.CheckCircle,
+                contentDescription = "Backed up",
+                tint = Color(0xFF4ADE80),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .size(18.dp)
+                    .background(Color.Black.copy(alpha = 0.5f), CircleShape),
+            )
+        }
+    }
+}
+
+@Composable
+fun DriveTab(prefs: Prefs, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val client = remember { OkHttpClient() }
     var files by remember { mutableStateOf<List<RemoteFile>>(emptyList()) }
+    var search by remember { mutableStateOf("") }
     var currentParentId by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var shareTarget by remember { mutableStateOf<RemoteFile?>(null) }
@@ -433,31 +565,45 @@ fun FilesTab(prefs: Prefs, modifier: Modifier = Modifier) {
 
     LaunchedEffect(currentParentId) { load(currentParentId) }
 
+    val filtered = remember(files, search) {
+        if (search.isBlank()) files else files.filter { it.name.contains(search, ignoreCase = true) }
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (currentParentId != null) {
-                TextButton(onClick = { currentParentId = null }) { Text("← Kembali ke Root") }
-            } else {
-                Text("File di DarkeDrive", style = MaterialTheme.typography.titleSmall)
-            }
+            OutlinedTextField(
+                value = search,
+                onValueChange = { search = it },
+                placeholder = { Text("Telusuri di DarkeDrive") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
             IconButton(onClick = { load(currentParentId) }) {
                 Icon(Icons.Default.Refresh, contentDescription = "Refresh")
             }
+        }
+
+        if (currentParentId != null) {
+            TextButton(
+                onClick = { currentParentId = null },
+                modifier = Modifier.padding(horizontal = 8.dp),
+            ) { Text("← Kembali ke Root") }
         }
 
         if (loading) {
             Text("Memuat...", modifier = Modifier.padding(16.dp))
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(files, key = { it.id }) { item ->
+                items(filtered, key = { it.id }) { item ->
                     ListItem(
-                        headlineContent = { Text(item.name) },
+                        headlineContent = { Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = {
                             Text(if (item.kind == "folder") "Folder" else "${item.size / 1024} KB")
                         },
@@ -543,20 +689,34 @@ fun FilesTab(prefs: Prefs, modifier: Modifier = Modifier) {
     }
 }
 
-private fun loadPhotoBuckets(context: Context): List<String> {
-    val set = linkedSetOf<String>()
+private fun loadLocalPhotos(context: Context): List<LocalPhoto> {
+    val result = mutableListOf<LocalPhoto>()
     context.contentResolver.query(
         MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-        arrayOf(MediaStore.Images.Media.BUCKET_DISPLAY_NAME),
+        arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Images.Media.DATE_MODIFIED,
+        ),
         null,
         null,
-        null,
+        "${MediaStore.Images.Media.DATE_MODIFIED} DESC",
     )?.use { c ->
-        val col = c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
-        while (c.moveToNext()) {
-            val name = c.getString(col)
-            if (!name.isNullOrBlank()) set.add(name)
+        val idCol = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+        val nameCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+        val bucketCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+        val modCol = c.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
+        while (c.moveToNext() && result.size < 300) {
+            result.add(
+                LocalPhoto(
+                    id = c.getLong(idCol),
+                    name = c.getString(nameCol) ?: "photo.jpg",
+                    bucket = c.getString(bucketCol) ?: "",
+                    dateModifiedSec = c.getLong(modCol),
+                ),
+            )
         }
     }
-    return set.toList().sorted()
+    return result
 }

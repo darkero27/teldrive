@@ -156,6 +156,22 @@ fun TelegramLoginScreen(
                                 "AndroidBridge",
                             )
                             webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                ): Boolean {
+                                    val url = request?.url ?: return false
+                                    if (url.scheme == "tg" || url.scheme == "https" && url.host == "t.me") {
+                                        runCatching {
+                                            ctx.startActivity(
+                                                android.content.Intent(android.content.Intent.ACTION_VIEW, url),
+                                            )
+                                        }
+                                        return true
+                                    }
+                                    return false
+                                }
+
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     super.onPageFinished(view, url)
                                     scheduleCheck(view)
