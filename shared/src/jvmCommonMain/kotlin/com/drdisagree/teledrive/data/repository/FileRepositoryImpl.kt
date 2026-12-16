@@ -21,6 +21,7 @@ import com.drdisagree.teledrive.core.media.CaptureTime
 import com.drdisagree.teledrive.core.media.MediaMetadataExtractor
 import com.drdisagree.teledrive.core.publish.PublishScheduler
 import com.drdisagree.teledrive.core.telegram.DarkeDriveTelegramClient
+import com.drdisagree.teledrive.core.telegram.RemoteDocument
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
 import com.drdisagree.teledrive.core.telegram.TelegramException
@@ -489,12 +490,14 @@ class FileRepositoryImpl(
             )
             RemoteDocument(
                 chatId = DarkeDriveTelegramClient.DARKEDRIVE_CHAT_ID,
-                messageId = copied.messageId,
+                messageId = copied.id.hashCode().toLong() and 0x7FFFFFFFL,
                 remoteFileId = copied.id,
                 uniqueFileId = copied.id,
                 fileName = copied.name,
-                mimeType = copied.mimeType ?: copy.mimeType,
-                sizeBytes = copied.sizeBytes
+                mimeType = copied.mimeType.ifBlank { copy.mimeType },
+                sizeBytes = copied.size,
+                caption = "",
+                dateSeconds = (copied.createdAtMs / 1000L).toInt()
             )
         } else {
             telegramClient.copyDocument(
