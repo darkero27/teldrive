@@ -266,6 +266,14 @@ function LoginPage() {
                 <div className="text-center">
                   <p className="font-medium">{t("login.scanTitle")}</p>
                   <p className="mt-1 text-xs text-muted">{t("login.scanHint")}</p>
+                  {qrUrl ? (
+                    <a
+                      href={qrUrl}
+                      className="mt-3 inline-flex w-full items-center justify-center rounded-xl bg-accent px-4 py-2.5 text-sm font-medium text-accent-foreground transition hover:opacity-90"
+                    >
+                      Buka Aplikasi Telegram
+                    </a>
+                  ) : null}
                   <p className="mt-2 text-xs text-muted">
                     {t("login.expires")}{" "}
                     {qrExpiry ? formatTime.format(new Date(qrExpiry)) : t("login.qrSoon")}
