@@ -515,9 +515,12 @@ fun FilesTab(prefs: Prefs, modifier: Modifier = Modifier) {
                                     .post("""{"permission":"read"}""".toRequestBody("application/json".toMediaType()))
                                 if (slug.isNotEmpty()) builder.header("X-Share-Slug", slug)
                                 client.newCall(builder.build()).execute().use { resp ->
-                                    if (!resp.isSuccessful) return@runCatching null
-                                    val path = JSONObject(resp.body?.string() ?: "{}").getString("publicUrl")
-                                    "${prefs.serverUrl}$path"
+                                    if (!resp.isSuccessful) {
+                                        null
+                                    } else {
+                                        val path = JSONObject(resp.body?.string() ?: "{}").getString("publicUrl")
+                                        "${prefs.serverUrl}$path"
+                                    }
                                 }
                             }.getOrNull()
                         }

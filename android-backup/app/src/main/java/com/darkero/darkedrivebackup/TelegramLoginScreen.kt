@@ -103,22 +103,19 @@ fun TelegramLoginScreen(
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             addJavascriptInterface(
-                                object {
-                                    @JavascriptInterface
-                                    fun onAuthSuccess(secret: String, username: String) {
+                                AuthBridge(
+                                    onSuccess = { secret, username ->
                                         mainHandler.post {
                                             if (!stopped) {
                                                 stopped = true
                                                 onLoggedIn(secret, username)
                                             }
                                         }
-                                    }
-
-                                    @JavascriptInterface
-                                    fun onAuthError(msg: String) {
+                                    },
+                                    onError = { msg ->
                                         mainHandler.post { status = msg }
-                                    }
-                                },
+                                    },
+                                ),
                                 "AndroidBridge",
                             )
                             webViewClient = object : WebViewClient() {
@@ -184,6 +181,17 @@ private fun checkWebViewSession(view: WebView?) {
         })();
     """.trimIndent()
     view.evaluateJavascript(js, null)
+}
+
+private class AuthBridge(
+    private val onSuccess: (String, String) -> Unit,
+    private val onError: (String) -> Unit,
+) {
+    @JavascriptInterface
+    fun onAuthSuccess(secret: String, username: String) = onSuccess(secret, username)
+
+    @JavascriptInterface
+    fun onAuthError(msg: String) = onError(msg)
 }
 
 private fun scheduleCheck(view: WebView?) {
