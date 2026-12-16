@@ -13,9 +13,17 @@ class Prefs(context: Context) {
         get() = prefs.getString("api_key", "") ?: ""
         set(value) = prefs.edit().putString("api_key", value.trim()).apply()
 
+    var username: String
+        get() = prefs.getString("username", "") ?: ""
+        set(value) = prefs.edit().putString("username", value.trim()).apply()
+
     var targetFolder: String
         get() = prefs.getString("target_folder", "Android Photo Backup") ?: "Android Photo Backup"
         set(value) = prefs.edit().putString("target_folder", value.trim().ifEmpty { "Android Photo Backup" }).apply()
+
+    var selectedBuckets: Set<String>
+        get() = prefs.getStringSet("selected_buckets", emptySet()) ?: emptySet()
+        set(value) = prefs.edit().putStringSet("selected_buckets", value).apply()
 
     var autoBackup: Boolean
         get() = prefs.getBoolean("auto_backup", false)
@@ -42,4 +50,8 @@ class Prefs(context: Context) {
 
     fun uploadedCount(): Int =
         (prefs.getStringSet("uploaded_keys", emptySet()) ?: emptySet()).size
+
+    fun logout() {
+        prefs.edit().remove("api_key").remove("username").apply()
+    }
 }

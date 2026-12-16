@@ -42,7 +42,7 @@ class PhotoBackupWorker(
         val baseUrl = prefs.serverUrl.trimEnd('/')
         val apiKey = prefs.apiKey.trim()
         if (baseUrl.isEmpty() || apiKey.isEmpty()) {
-            prefs.lastStatus = "Isi Server URL dan API Key terlebih dahulu."
+            prefs.lastStatus = "Silakan login Telegram terlebih dahulu."
             return Result.failure()
         }
 
@@ -85,12 +85,14 @@ class PhotoBackupWorker(
 
     private fun queryPendingPhotos(prefs: Prefs): List<PhotoItem> {
         val result = mutableListOf<PhotoItem>()
+        val selectedBuckets = prefs.selectedBuckets
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
             MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.SIZE,
             MediaStore.Images.Media.MIME_TYPE,
             MediaStore.Images.Media.DATE_MODIFIED,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
         )
         applicationContext.contentResolver.query(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
@@ -104,8 +106,11 @@ class PhotoBackupWorker(
             val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
             val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
             val modCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED)
+            val bucketCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
 
             while (cursor.moveToNext()) {
+                val bucket = cursor.getString(bucketCol) ?: ""
+                if (selectedBuckets.isNotEmpty() && bucket !in selectedBuckets) continue
                 val id = cursor.getLong(idCol)
                 val name = cursor.getString(nameCol) ?: "photo_$id.jpg"
                 val size = cursor.getLong(sizeCol)
