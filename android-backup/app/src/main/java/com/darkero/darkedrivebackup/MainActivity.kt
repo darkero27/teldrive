@@ -107,9 +107,11 @@ class MainActivity : ComponentActivity() {
                 if (apiKey.isBlank()) {
                     TelegramLoginScreen(
                         serverUrl = serverUrl,
-                        onLoggedIn = { key, user ->
+                        onLoggedIn = { key, user, activeUrl ->
+                            prefs.serverUrl = activeUrl
                             prefs.apiKey = key
                             prefs.username = user
+                            serverUrl = activeUrl
                             apiKey = key
                             username = user
                         },

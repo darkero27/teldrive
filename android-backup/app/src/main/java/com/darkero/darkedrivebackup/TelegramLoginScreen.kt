@@ -5,15 +5,19 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -35,11 +39,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 @Composable
 fun TelegramLoginScreen(
     serverUrl: String,
-    onLoggedIn: (apiKey: String, username: String) -> Unit,
+    onLoggedIn: (apiKey: String, username: String, activeServerUrl: String) -> Unit,
 ) {
+    var activeUrl by remember { mutableStateOf(serverUrl) }
     var manualMode by remember { mutableStateOf(false) }
     var manualKey by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf("Login menggunakan akun Telegram kamu di bawah ini:") }
+    var status by remember { mutableStateOf("Login akun Telegram kamu ($activeUrl):") }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var stopped by remember { mutableStateOf(false) }
@@ -53,47 +58,79 @@ fun TelegramLoginScreen(
             TopAppBar(
                 title = { Text("Login DarkeDrive") },
                 actions = {
+                    if (!manualMode) {
+                        TextButton(onClick = { webViewRef?.reload() }) {
+                            Text("Reload")
+                        }
+                    }
                     TextButton(onClick = { manualMode = !manualMode }) {
-                        Text(if (manualMode) "Login Telegram" else "Pakai API Key")
+                        Text(if (manualMode) "Login Web" else "API Key")
                     }
                 },
             )
         },
     ) { padding ->
-        if (manualMode) {
-            Column(
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+        ) {
+            Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Masukkan API Key dari DarkeDrive → Settings → API keys:")
-                OutlinedTextField(
-                    value = manualKey,
-                    onValueChange = { manualKey = it },
-                    label = { Text("API Key (tdk_...)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                FilterChip(
+                    selected = activeUrl == "https://drive.darukero.com",
+                    onClick = {
+                        activeUrl = "https://drive.darukero.com"
+                        status = "Memuat $activeUrl..."
+                        webViewRef?.loadUrl(activeUrl)
+                    },
+                    label = { Text("drive.darukero.com") },
                 )
-                Button(
-                    onClick = { if (manualKey.isNotBlank()) onLoggedIn(manualKey.trim(), "user") },
-                    enabled = manualKey.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Hubungkan")
-                }
+                FilterChip(
+                    selected = activeUrl == "http://160.187.143.115:8085",
+                    onClick = {
+                        activeUrl = "http://160.187.143.115:8085"
+                        status = "Memuat $activeUrl..."
+                        webViewRef?.loadUrl(activeUrl)
+                    },
+                    label = { Text("IP Langsung") },
+                )
             }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-            ) {
+
+            if (manualMode) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Masukkan API Key dari DarkeDrive → Settings → API keys:")
+                    OutlinedTextField(
+                        value = manualKey,
+                        onValueChange = { manualKey = it },
+                        label = { Text("API Key (tdk_...)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Button(
+                        onClick = {
+                            if (manualKey.isNotBlank()) onLoggedIn(manualKey.trim(), "darkerooo", activeUrl)
+                        },
+                        enabled = manualKey.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Hubungkan")
+                    }
+                }
+            } else {
                 Text(
                     text = status,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
@@ -108,7 +145,7 @@ fun TelegramLoginScreen(
                                         mainHandler.post {
                                             if (!stopped) {
                                                 stopped = true
-                                                onLoggedIn(secret, username)
+                                                onLoggedIn(secret, username, activeUrl)
                                             }
                                         }
                                     },
@@ -123,8 +160,19 @@ fun TelegramLoginScreen(
                                     super.onPageFinished(view, url)
                                     scheduleCheck(view)
                                 }
+
+                                override fun onReceivedError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    error: WebResourceError?,
+                                ) {
+                                    super.onReceivedError(view, request, error)
+                                    if (request?.isForMainFrame == true) {
+                                        status = "Gagal buka ${request.url}: ${error?.description}. Coba klik chip 'IP Langsung' di atas."
+                                    }
+                                }
                             }
-                            loadUrl(serverUrl)
+                            loadUrl(activeUrl)
                             webViewRef = this
                         }
                     },
