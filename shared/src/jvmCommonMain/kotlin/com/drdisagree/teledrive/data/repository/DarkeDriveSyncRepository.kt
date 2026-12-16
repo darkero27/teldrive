@@ -16,6 +16,9 @@ import com.drdisagree.teledrive.domain.model.BackupState
 import com.drdisagree.teledrive.domain.model.FileCategory
 import com.drdisagree.teledrive.domain.repository.SyncRepository
 import com.drdisagree.teledrive.domain.repository.SyncStats
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,96 +72,106 @@ class DarkeDriveSyncRepository(
             _indexedSoFar.value = 0
         }
         try {
-            val allRemote = mutableListOf<DarkeDriveRemoteFile>()
-            val queue = ArrayDeque<String?>()
-            queue.add(null)
-            val visitedFolders = mutableSetOf<String>()
-
-            while (queue.isNotEmpty()) {
-                val parentId = queue.removeFirst()
-                var cursor: String? = null
-                do {
-                    val page = api.listFiles(parentId = parentId, cursor = cursor, status = "active")
-                    for (item in page.items) {
-                        allRemote.add(item)
-                        if (item.kind == "folder" && visitedFolders.add(item.id)) {
-                            queue.add(item.id)
-                        }
-                    }
-                    if (!quiet) _indexedSoFar.value = allRemote.size
-                    cursor = page.nextCursor
-                } while (!cursor.isNullOrBlank())
-            }
-
             var inserted = 0
             var updated = 0
+            var totalSeen = 0
             val chatId = DarkeDriveTelegramClient.DARKEDRIVE_CHAT_ID
             val now = System.currentTimeMillis()
+            val visitedFolders = mutableSetOf<String>()
+            var currentLevel = listOf<String?>(null)
 
-            database.inImmediateTransaction {
-                val folders = allRemote.filter { it.kind == "folder" }
-                val files = allRemote.filter { it.kind != "folder" }
+            while (currentLevel.isNotEmpty()) {
+                val pages = coroutineScope {
+                    currentLevel.chunked(10).flatMap { batch ->
+                        batch.map { parentId ->
+                            async {
+                                val items = mutableListOf<DarkeDriveRemoteFile>()
+                                var cursor: String? = null
+                                do {
+                                    val page = api.listFiles(parentId = parentId, cursor = cursor, status = "active")
+                                    items.addAll(page.items)
+                                    cursor = page.nextCursor
+                                } while (!cursor.isNullOrBlank())
+                                items
+                            }
+                        }.awaitAll()
+                    }
+                }.flatten()
 
-                for (folder in folders) {
-                    val existing = folderDao.byId(folder.id)
-                    val entity = FolderEntity(
-                        id = folder.id,
-                        chatId = chatId,
-                        parentId = folder.parentId,
-                        name = folder.name,
-                        isHidden = existing?.isHidden ?: false,
-                        isArchived = existing?.isArchived ?: false,
-                        isFavorite = existing?.isFavorite ?: false,
-                        isAvailableOffline = existing?.isAvailableOffline ?: false,
-                        icon = existing?.icon,
-                        trashedAt = null,
-                        preTrashParentId = null,
-                        pendingPublish = false,
-                        createdAt = folder.createdAtMs,
-                        modifiedAt = folder.modifiedAtMs,
-                        changedAt = now
-                    )
-                    folderDao.upsert(entity)
-                    if (existing == null) inserted++ else updated++
+                if (pages.isEmpty()) break
+                totalSeen += pages.size
+                if (!quiet) _indexedSoFar.value = totalSeen
+
+                val nextLevel = mutableListOf<String?>()
+                database.inImmediateTransaction {
+                    val folders = pages.filter { it.kind == "folder" }
+                    val files = pages.filter { it.kind != "folder" }
+
+                    for (folder in folders) {
+                        if (visitedFolders.add(folder.id)) {
+                            nextLevel.add(folder.id)
+                        }
+                        val existing = folderDao.byId(folder.id)
+                        val entity = FolderEntity(
+                            id = folder.id,
+                            chatId = chatId,
+                            parentId = folder.parentId,
+                            name = folder.name,
+                            isHidden = existing?.isHidden ?: false,
+                            isArchived = existing?.isArchived ?: false,
+                            isFavorite = existing?.isFavorite ?: false,
+                            isAvailableOffline = existing?.isAvailableOffline ?: false,
+                            icon = existing?.icon,
+                            trashedAt = null,
+                            preTrashParentId = null,
+                            pendingPublish = false,
+                            createdAt = folder.createdAtMs,
+                            modifiedAt = folder.modifiedAtMs,
+                            changedAt = now
+                        )
+                        folderDao.upsert(entity)
+                        if (existing == null) inserted++ else updated++
+                    }
+
+                    for (remote in files) {
+                        val existing = fileDao.byId(remote.id)
+                        val category = FileCategory.fromMimeType(remote.mimeType, remote.name)
+                        val entity = FileEntity(
+                            id = remote.id,
+                            folderId = remote.parentId,
+                            name = remote.name,
+                            sizeBytes = remote.size,
+                            mimeType = remote.mimeType,
+                            category = category,
+                            localPath = existing?.localPath,
+                            contentHash = existing?.contentHash,
+                            chatId = chatId,
+                            messageId = remote.id.hashCode().toLong(),
+                            remoteFileId = remote.id,
+                            remoteUniqueId = remote.id,
+                            backupState = BackupState.BACKED_UP,
+                            isHidden = existing?.isHidden ?: false,
+                            isArchived = existing?.isArchived ?: false,
+                            isFavorite = existing?.isFavorite ?: false,
+                            isAvailableOffline = existing?.isAvailableOffline ?: false,
+                            isEncrypted = remote.encrypted,
+                            width = existing?.width,
+                            height = existing?.height,
+                            durationMs = existing?.durationMs,
+                            trashedAt = null,
+                            preTrashFolderId = null,
+                            pendingPublish = false,
+                            partCount = 1,
+                            iconFileId = remote.id,
+                            createdAt = remote.createdAtMs,
+                            modifiedAt = remote.modifiedAtMs,
+                            addedAt = existing?.addedAt ?: now
+                        )
+                        fileDao.upsert(entity)
+                        if (existing == null) inserted++ else updated++
+                    }
                 }
-
-                for (remote in files) {
-                    val existing = fileDao.byId(remote.id)
-                    val category = FileCategory.fromMimeType(remote.mimeType, remote.name)
-                    val entity = FileEntity(
-                        id = remote.id,
-                        folderId = remote.parentId,
-                        name = remote.name,
-                        sizeBytes = remote.size,
-                        mimeType = remote.mimeType,
-                        category = category,
-                        localPath = existing?.localPath,
-                        contentHash = existing?.contentHash,
-                        chatId = chatId,
-                        messageId = remote.id.hashCode().toLong(),
-                        remoteFileId = remote.id,
-                        remoteUniqueId = remote.id,
-                        backupState = BackupState.BACKED_UP,
-                        isHidden = existing?.isHidden ?: false,
-                        isArchived = existing?.isArchived ?: false,
-                        isFavorite = existing?.isFavorite ?: false,
-                        isAvailableOffline = existing?.isAvailableOffline ?: false,
-                        isEncrypted = remote.encrypted,
-                        width = existing?.width,
-                        height = existing?.height,
-                        durationMs = existing?.durationMs,
-                        trashedAt = null,
-                        preTrashFolderId = null,
-                        pendingPublish = false,
-                        partCount = 1,
-                        iconFileId = remote.id,
-                        createdAt = remote.createdAtMs,
-                        modifiedAt = remote.modifiedAtMs,
-                        addedAt = existing?.addedAt ?: now
-                    )
-                    fileDao.upsert(entity)
-                    if (existing == null) inserted++ else updated++
-                }
+                currentLevel = nextLevel
             }
 
             AppResult.Success(SyncStats(inserted = inserted, updated = updated, detachedFromRemote = 0))

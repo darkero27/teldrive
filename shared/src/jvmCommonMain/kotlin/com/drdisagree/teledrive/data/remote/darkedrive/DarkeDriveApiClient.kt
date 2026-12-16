@@ -144,7 +144,7 @@ class DarkeDriveApiClient(
     }
 
     suspend fun startQrAuth(): DarkeDriveQrStart = withContext(Dispatchers.IO) {
-        val (code, text) = request("POST", "/api/v1/auth/telegram/qr/start", body = "{}", idempotent = true)
+        val (code, text) = request("POST", "/api/v1/auth/telegram/qr/start", body = null, idempotent = true)
         ensureSuccess(code, text)
         val obj = json.parseToJsonElement(text).jsonObject
         DarkeDriveQrStart(
@@ -329,6 +329,8 @@ class DarkeDriveApiClient(
             put("size", size)
             put("mimeType", mimeType)
             put("modTime", modTime)
+            put("encryption", false)
+            put("conflictPolicy", "rename")
         }.toString()
         val (createCode, createText) = request(
             "POST",
@@ -357,7 +359,7 @@ class DarkeDriveApiClient(
         val (compCode, compText) = request(
             "POST",
             "/api/v1/uploads/${encode(uploadId)}/complete",
-            body = "",
+            body = null,
             idempotent = true,
             overrideBaseUrl = uploadBaseUrl()
         )
