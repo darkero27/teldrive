@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -21,6 +22,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.Refresh
@@ -81,10 +85,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -386,6 +394,7 @@ fun PhotosTab(
     val context = LocalContext.current
     var photos by remember { mutableStateOf<List<LocalPhoto>>(emptyList()) }
     var buckets by remember { mutableStateOf<List<String>>(emptyList()) }
+    var previewPhoto by remember { mutableStateOf<LocalPhoto?>(null) }
 
     LaunchedEffect(hasPermissions) {
         if (hasPermissions) {
@@ -456,15 +465,27 @@ fun PhotosTab(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(filteredPhotos, key = { it.id }) { photo ->
-                    PhotoGridCell(photo = photo, backedUp = prefs.isUploaded(photo.key))
+                    PhotoGridCell(
+                        photo = photo,
+                        backedUp = prefs.isUploaded(photo.key),
+                        onClick = { previewPhoto = photo },
+                    )
                 }
             }
         }
     }
+
+    previewPhoto?.let { photo ->
+        ZoomablePhotoDialog(
+            photo = photo,
+            backedUp = prefs.isUploaded(photo.key),
+            onDismiss = { previewPhoto = null },
+        )
+    }
 }
 
 @Composable
-fun PhotoGridCell(photo: LocalPhoto, backedUp: Boolean) {
+fun PhotoGridCell(photo: LocalPhoto, backedUp: Boolean, onClick: () -> Unit) {
     val context = LocalContext.current
     var thumb by remember(photo.id) { mutableStateOf<Bitmap?>(null) }
 
@@ -491,7 +512,8 @@ fun PhotoGridCell(photo: LocalPhoto, backedUp: Boolean) {
         modifier = Modifier
             .aspectRatio(1f)
             .clip(RoundedCornerShape(4.dp))
-            .background(Color(0xFF1F1F1F)),
+            .background(Color(0xFF1F1F1F))
+            .clickable(onClick = onClick),
     ) {
         thumb?.let { bmp ->
             Image(
@@ -512,6 +534,104 @@ fun PhotoGridCell(photo: LocalPhoto, backedUp: Boolean) {
                     .size(18.dp)
                     .background(Color.Black.copy(alpha = 0.5f), CircleShape),
             )
+        }
+    }
+}
+
+@Composable
+fun ZoomablePhotoDialog(
+    photo: LocalPhoto,
+    backedUp: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var bitmap by remember(photo.id) { mutableStateOf<Bitmap?>(null) }
+    var scale by remember { mutableStateOf(1f) }
+    var offsetX by remember { mutableStateOf(0f) }
+    var offsetY by remember { mutableStateOf(0f) }
+
+    LaunchedEffect(photo.id) {
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, photo.id)
+                val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            }.getOrNull()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (scale * zoom).coerceIn(1f, 5f)
+                        scale = nextScale
+                        if (nextScale > 1f) {
+                            offsetX += pan.x
+                            offsetY += pan.y
+                        } else {
+                            offsetX = 0f
+                            offsetY = 0f
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (scale > 1f) {
+                                scale = 1f
+                                offsetX = 0f
+                                offsetY = 0f
+                            } else {
+                                scale = 2.5f
+                            }
+                        },
+                    )
+                },
+        ) {
+            bitmap?.let { bmp ->
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = photo.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offsetX,
+                            translationY = offsetY,
+                        ),
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(photo.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (backedUp) "Sudah ter-backup" else "Belum ter-backup",
+                        color = if (backedUp) Color(0xFF4ADE80) else Color.LightGray,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "Tutup", tint = Color.White)
+                }
+            }
         }
     }
 }
